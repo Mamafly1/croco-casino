@@ -32,8 +32,9 @@ let mk = null, sel = 'caca', span = 60;
 const pctTxt = (x) => (x > 0 ? '+' : '') + nf2.format(x) + ' %';
 const change = (id, mins) => { const h = mk.hist[id]; const a = h[Math.max(0, h.length - 1 - mins)], b = h[h.length - 1]; return a ? ((b - a) / a) * 100 : 0; };
 
+const LONG = (sp) => sp === 0 || sp > 1440; // 7 j, 30 j, Tout : points horaires ou journaliers demandés au serveur
 async function refresh() {
-  try { mk = await casino.market(); render(); } catch (e) { $('msg').textContent = e.message; }
+  try { mk = await casino.market(LONG(span) ? span : undefined); render(); } catch (e) { $('msg').textContent = e.message; }
 }
 function render() {
   if (!mk) return;
@@ -42,19 +43,26 @@ function render() {
     return `<button type="button" class="co" data-co="${c.id}" aria-pressed="${c.id === sel}"><span class="logo">${LOGOS[c.id]}</span>
       <span class="px2">${nf2.format(mk.prices[c.id])} €</span><small class="${ch >= 0 ? 'up' : 'down'}">${pctTxt(ch)} (1 h)</small></button>`;
   }).join('');
-  const c = COMPANIES.find((x) => x.id === sel), ch = change(sel, span);
+  const c = COMPANIES.find((x) => x.id === sel), pts = points(), ch = pts.v[0] ? ((pts.v[pts.v.length - 1] - pts.v[0]) / pts.v[0]) * 100 : 0;
   $('coName').innerHTML = `<b style="font:inherit;font-weight:800">${esc(c.name)}</b> <span class="muted">· ${esc(c.sector)}</span>`;
   $('coPrice').textContent = nf2.format(mk.prices[sel]) + ' €';
   $('coChg').innerHTML = `<span class="${ch >= 0 ? 'up' : 'down'}">${pctTxt(ch)}</span>`;
-  chart();
+  chart(pts);
   $('news').innerHTML = mk.news.length ? mk.news.map((n) => {
     const co = COMPANIES.find((x) => x.id === n.co);
     return `<li><time>${new Date(n.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time><span><b>${esc(co ? co.name : '')}</b> : ${esc(n.text)}</span><span class="${n.pct >= 0 ? 'up' : 'down'}">${pctTxt(n.pct)}</span></li>`;
   }).join('') : '<li><span></span><span class="muted">Pas d’actu pour l’instant.</span><span></span></li>';
   holdings();
 }
-function chart() {
-  const h = mk.hist[sel].slice(-span - 1);
+// cours affichés : { v: cours, t: minute de chaque point }
+function points() {
+  if (LONG(span) && mk.s) return { v: mk.s.p[sel], t: mk.s.t };
+  const v = mk.hist[sel].slice(-span - 1);
+  return { v, t: v.map((_, i) => mk.t - (v.length - 1 - i)) };
+}
+const dayTxt = (d) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+const hourTxt = (d) => d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+function chart({ v: h, t: ts }) {
   const W = 640, H = 220, L = 46, R = 8, T = 10, B = 20;
   let lo = Math.min(...h), hi = Math.max(...h);
   if (hi - lo < 0.01) { hi += 0.5; lo -= 0.5; }
@@ -64,10 +72,10 @@ function chart() {
   const up = h[h.length - 1] >= h[0];
   const col = up ? '#3ddc5f' : '#ff6f6f';
   const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
-  $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cours sur ${span / 60} h">
+  $('chart').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cours">
     ${ticks.map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${nf2.format(v)}</text>`).join('')}
     <path d="${d}L${x(h.length - 1)},${H - B}L${L},${H - B}Z" fill="${col}" opacity=".12"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>
-    <text class="tick" x="${L}" y="${H - 4}">il y a ${span >= 60 ? span / 60 + ' h' : span + ' min'}</text><text class="tick" x="${W - R}" y="${H - 4}" text-anchor="end">maintenant</text>
+    <text class="tick" x="${L}" y="${H - 4}">${LONG(span) ? (span ? '' : 'depuis le ') + dayTxt(new Date(ts[0] * 60000)) : 'il y a ' + span / 60 + ' h'}</text><text class="tick" x="${W - R}" y="${H - 4}" text-anchor="end">maintenant</text>
     <line class="cross" id="bx" y1="${T}" y2="${H - B}" visibility="hidden"/><circle class="dot" id="bd" r="5" fill="${col}" visibility="hidden"/>
     <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/></svg><div class="tip" id="btip" hidden></div>`;
   // au survol (ou au doigt) : le cours exact, l'heure et l'écart avec le début de la période
@@ -75,11 +83,11 @@ function chart() {
   const show = (clientX) => {
     const r = svg.getBoundingClientRect();
     const i = Math.max(0, Math.min(h.length - 1, Math.round((((clientX - r.left) / r.width) * W - L) / (W - L - R) * (h.length - 1))));
-    const at = new Date((mk.t - (h.length - 1 - i)) * 60000);
+    const at = new Date(ts[i] * 60000);
     const d = h[0] ? ((h[i] - h[0]) / h[0]) * 100 : 0;
     $('bx').setAttribute('x1', x(i)); $('bx').setAttribute('x2', x(i)); $('bx').setAttribute('visibility', 'visible');
     $('bd').setAttribute('cx', x(i)); $('bd').setAttribute('cy', y(h[i])); $('bd').setAttribute('visibility', 'visible');
-    tip.innerHTML = `<b>${nf2.format(h[i])} €</b><small>${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })} · <span class="${d >= 0 ? 'up' : 'down'}">${pctTxt(d)}</span></small>`;
+    tip.innerHTML = `<b>${nf2.format(h[i])} €</b><small>${LONG(span) ? dayTxt(at) + ' ' : ''}${hourTxt(at)} · <span class="${d >= 0 ? 'up' : 'down'}">${pctTxt(d)}</span></small>`;
     tip.hidden = false;
     tip.style.left = Math.max(0, Math.min(r.width - tip.offsetWidth, (x(i) / W) * r.width - tip.offsetWidth / 2)) + 'px';
   };
@@ -107,7 +115,7 @@ document.querySelector('[aria-label="Durée"]').addEventListener('click', (e) =>
   const b = e.target.closest('[data-span]'); if (!b) return;
   span = +b.dataset.span;
   document.querySelectorAll('[data-span]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-  render();
+  if (LONG(span)) refresh(); else render();
 });
 $('buy').addEventListener('click', async () => {
   $('msg').textContent = '';

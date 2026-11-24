@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=DM+Sans:opsz,wght@9..40,500;9..40,700;9..40,800&family=Press+Start+2P&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/casino.css?v=m48">
+<link rel="stylesheet" href="css/casino.css?v=m49">
 <style>
 .cos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .co { display: grid; gap: 6px; padding: 10px; border: 2px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); text-align: left; min-width: 0; cursor: pointer; }
@@ -68,7 +68,7 @@
     <div class="cos" id="cos"></div>
     <section class="surface">
       <div class="big"><span id="coName"></span><b id="coPrice"></b><span id="coChg"></span></div>
-      <div class="tabs" role="group" aria-label="Durée" style="margin:10px 0"><button type="button" data-span="60" aria-pressed="true">1 h</button><button type="button" data-span="360" aria-pressed="false">6 h</button><button type="button" data-span="1440" aria-pressed="false">24 h</button></div>
+      <div class="tabs" role="group" aria-label="Durée" style="margin:10px 0"><button type="button" data-span="60" aria-pressed="true">1 h</button><button type="button" data-span="360" aria-pressed="false">6 h</button><button type="button" data-span="1440" aria-pressed="false">24 h</button><button type="button" data-span="10080" aria-pressed="false">7 j</button><button type="button" data-span="43200" aria-pressed="false">30 j</button><button type="button" data-span="0" aria-pressed="false">Tout</button></div>
       <div class="chart2" id="chart"></div>
     </section>
     <section class="surface" aria-labelledby="newsTitle">
@@ -81,6 +81,6 @@
     </section>
   </section>
 </main>
-<script type="module" src="js/pages/bourse.js?v=m48"></script>
+<script type="module" src="js/pages/bourse.js?v=m49"></script>
 </body>
 </html>

@@ -34,6 +34,7 @@ export function newMarket(now) {
 // Fait avancer le marché jusqu'à maintenant (une étape par minute écoulée). Renvoie true si quelque chose a bougé.
 export function advance(m, now, rng) {
   const t = Math.floor(now / MIN);
+  if (!m.long) seedLong(m);
   let steps = t - m.t;
   if (steps <= 0) return false;
   if (steps > HIST) steps = HIST;
@@ -54,10 +55,48 @@ export function advance(m, now, rng) {
       h.push(m.prices[c.id]);
       if (h.length > HIST) h.splice(0, h.length - HIST);
     }
+    addLong(m, t - s + 1);
   }
   m.news.length = Math.min(m.news.length, 12);
   m.t = t;
   return true;
+}
+
+// Historique long : un point par heure (60 jours) et un par jour (10 ans), pour les durées 7 j, 30 j et Tout
+const HOURS = 60 * 24, DAYS = 3650, MAX_PTS = 360;
+const blank = () => ({ t: [], p: Object.fromEntries(COMPANIES.map((c) => [c.id, []])) });
+function push(L, tm, prices, cap) {
+  L.t.push(tm);
+  for (const c of COMPANIES) L.p[c.id].push(prices[c.id]);
+  if (L.t.length > cap) { L.t.splice(0, L.t.length - cap); for (const c of COMPANIES) L.p[c.id].splice(0, L.p[c.id].length - cap); }
+}
+function addLong(m, tm) {
+  if (tm % 60) return;
+  push(m.long.h, tm, m.prices, HOURS);
+  if (tm % 1440 === 0) push(m.long.d, tm, m.prices, DAYS);
+}
+// marché d'avant l'historique long : on reprend les heures pleines de la dernière journée
+function seedLong(m) {
+  m.long = { h: blank(), d: blank() };
+  const n = m.hist[COMPANIES[0].id].length;
+  for (let i = 0; i < n; i++) {
+    const tm = m.t - (n - 1 - i);
+    if (tm % 60 === 0) push(m.long.h, tm, Object.fromEntries(COMPANIES.map((c) => [c.id, m.hist[c.id][i]])), HOURS);
+  }
+}
+// Cours sur une durée (en minutes, 0 = depuis le début), au plus MAX_PTS points : { t: [minutes], p: { id: [cours] } }
+export function series(m, span) {
+  if (!m.long) seedLong(m);
+  const from = span ? m.t - span : -Infinity, out = blank();
+  const n = m.hist[COMPANIES[0].id].length, firstMin = m.t - (n - 1), firstH = m.long.h.t.length ? m.long.h.t[0] : firstMin;
+  const add = (L, i) => { out.t.push(L.t[i]); for (const c of COMPANIES) out.p[c.id].push(L.p[c.id][i]); };
+  m.long.d.t.forEach((tm, i) => { if (tm >= from && tm < firstH) add(m.long.d, i); });
+  m.long.h.t.forEach((tm, i) => { if (tm >= from && tm < firstMin) add(m.long.h, i); });
+  const mins = { t: Array.from({ length: n }, (_, i) => firstMin + i), p: m.hist };
+  for (let i = 0; i < n; i++) if (mins.t[i] >= from) add(mins, i);
+  if (out.t.length <= MAX_PTS) return out;
+  const step = (out.t.length - 1) / (MAX_PTS - 1), keep = Array.from({ length: MAX_PTS }, (_, i) => Math.round(i * step));
+  return { t: keep.map((i) => out.t[i]), p: Object.fromEntries(COMPANIES.map((c) => [c.id, keep.map((i) => out.p[c.id][i])])) };
 }
 
 // Derniers cours connus : servent à compter les actions dans le score

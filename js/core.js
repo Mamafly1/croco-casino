@@ -1,7 +1,7 @@
 // Noyau commun à toutes les pages : joueur, solde, connexion au serveur, en-tête et dépôt simulé.
 import { SERVER_URL } from './config.js';
 import { run, newPlayer, score, inventoryValue, stocksValue, GameError, PACKS, GAMES, money, nextOpen, decodeHint, historyLabel } from './engine/games.js';
-import { newMarket, advance, setMarks } from './engine/market.js';
+import { newMarket, advance, setMarks, series } from './engine/market.js';
 import { view as bjView } from './engine/blackjack.js';
 import { rng } from './engine/rng.js';
 import { sfx } from './sound.js';
@@ -137,9 +137,10 @@ export const casino = {
     renderWallet();
   },
   // Cours de la bourse (et historique d'une journée)
-  async market() {
-    if (!this.online) { const m = soloMarket(); return { prices: m.prices, hist: m.hist, news: m.news, t: m.t }; }
-    const res = await request({ t: 'market' });
+  // span (minutes, 0 = tout) : renvoie aussi le cours sur cette durée, pour les longues durées
+  async market(span) {
+    if (!this.online) { const m = soloMarket(); return { prices: m.prices, hist: m.hist, news: m.news, t: m.t, s: span != null ? series(m, span) : undefined }; }
+    const res = await request(span != null ? { t: 'market', span } : { t: 'market' });
     setMarks(res.result.prices);
     return res.result;
   },

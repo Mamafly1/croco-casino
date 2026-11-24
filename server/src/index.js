@@ -2,7 +2,7 @@
 // Le site reste sur GitHub Pages ; il se connecte ici en WebSocket quand js/config.js donne l'adresse.
 import { DurableObject } from 'cloudflare:workers';
 import { run, newPlayer, score, inventoryValue, stocksValue, readRouletteBets, readBet, GameError, money, GAMES, WELCOME_BONUS, activeBoost, addBoost, applyBoost, historyLabel, rpsOutcome, RPS_MOVES, RPS_MULT, GIF_MODES } from '../../js/engine/games.js';
-import { newMarket, advance, setMarks } from '../../js/engine/market.js';
+import { newMarket, advance, setMarks, series } from '../../js/engine/market.js';
 import { timeTo } from '../../js/engine/crash.js';
 import * as c4 from '../../js/engine/c4.js';
 import { workDay, TASK_TYPES } from '../../js/engine/work.js';
@@ -915,7 +915,7 @@ export class Casino extends DurableObject {
     }
     if (msg.t === 'market') {
       const m = await this.market();
-      return this.send(ws, { t: 'res', id: msg.id, ok: true, result: { prices: m.prices, hist: m.hist, news: m.news, t: m.t } });
+      return this.send(ws, { t: 'res', id: msg.id, ok: true, result: { prices: m.prices, hist: m.hist, news: m.news, t: m.t, s: msg.span != null ? series(m, Math.max(0, Number(msg.span) || 0)) : undefined } });
     }
     if (msg.t === 'hist') {
       // 400 mouvements plus anciens que « before » (le plus récent d'abord)
