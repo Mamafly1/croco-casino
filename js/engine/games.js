@@ -274,6 +274,7 @@ export function run(p, game, action, params = {}, ctx) {
       h.sh = r6(h.sh + sh); h.cost = money(h.cost + amount);
       p.stocks[c.id] = h;
       p.balance = money(p.balance - amount);
+      if (c.goal && ctx.pool) ctx.pool[c.id] = money((ctx.pool[c.id] || 0) + amount); // argent total investi, tous joueurs, jamais retiré
       played(p, 'stocks');
       return out({ co: c.id, sh, price, amount, holding: h, payout: 0 }, { game, act: 'buy', co: c.name, amount, bet: 0, payout: 0 });
     }

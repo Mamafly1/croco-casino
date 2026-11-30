@@ -1,10 +1,13 @@
-// Bourse : trois entreprises dont le cours bouge chaque minute, avec des actus qui font des sauts.
+// Bourse : quatre entreprises dont le cours bouge chaque minute, avec des actus qui font des sauts.
 // Le serveur garde l'état et le fait avancer quand quelqu'un regarde (le hasard vient du serveur, personne ne peut prévoir).
 export const FEE = 0.01; // 1 % à l'achat et à la vente
 export const COMPANIES = [
   { id: 'caca', name: 'Caca Cola', sector: 'Boissons', base: 48 },
   { id: 'children', name: 'Children', sector: 'Chocolat', base: 26 },
   { id: 'peer', name: 'Peer', sector: 'Tech', base: 180 },
+  // Memecoin : cours extrêmement instable (10× plus agité, actus fréquentes et sauts de 15 à 50 %).
+  // goal : événement Discord, on compte l'argent total investi par tous les joueurs (achats cumulés) jusqu'à cet objectif.
+  { id: 'cyber', name: 'Cyberdickk', sector: 'Crypto memecoin', base: 5, floor: 0.1, sigma: 0.03, revert: 0.004, newsP: 0.02, jump: [0.15, 0.5], goal: 300 },
 ];
 const NEWS = {
   caca: {
@@ -19,21 +22,38 @@ const NEWS = {
     up: ['Peer dévoile le PeerPhone 47 : il a une pomme… pardon, une poire', 'Le PeerBook se vend comme des petits pains', 'Peer rachète une start-up de jus de poire', 'Les PeerPods ne tombent plus des oreilles'],
     down: ['Le PeerPhone plie dans la poche', 'Peer supprime la prise jack… du chargeur', 'Panne mondiale du PeerCloud', 'Peer condamné : la poire était une pomme'],
   },
+  cyber: {
+    up: ['Un influenceur crie « To the moon » sur Cyberdickk', 'Une baleine achète tout le carnet d’ordres', 'Cyberdickk listé sur une bourse dont personne n’a entendu parler', 'Le Discord entier passe en yeux laser', 'Un milliardaire tweete un emoji de croco'],
+    down: ['Le fondateur de Cyberdickk a disparu avec la caisse (rug pull)', 'Une baleine vend tout, le cours fait un plongeon', 'Cyberdickk piraté : le hacker rend 3 pièces par pitié', 'Le logo Cyberdickk refusé par Apple', 'Panique générale : « c’était une blague » dit le fondateur'],
+  },
 };
 const MIN = 60000, HIST = 1440; // un point par minute, une journée d'historique
-const SIGMA = 0.003, REVERT = 0.0005, NEWS_P = 0.012;
+const SIGMA = 0.003, REVERT = 0.0005, NEWS_P = 0.012, FLOOR = 0.5; // valeurs par défaut, une entreprise peut avoir les siennes
 
 function gauss(rng) { let u = 0; while (!u) u = rng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng()); }
 const r2 = (x) => Math.round(x * 100) / 100;
 
 export function newMarket(now) {
   const t = Math.floor(now / MIN);
-  return { t, prices: Object.fromEntries(COMPANIES.map((c) => [c.id, c.base])), hist: Object.fromEntries(COMPANIES.map((c) => [c.id, [c.base]])), news: [] };
+  return { t, prices: Object.fromEntries(COMPANIES.map((c) => [c.id, c.base])), hist: Object.fromEntries(COMPANIES.map((c) => [c.id, [c.base]])), news: [], pool: {} };
+}
+
+// Marché créé avant l'arrivée d'une entreprise : on la met au cours de départ, avec un historique plat
+function migrate(m) {
+  if (!m.pool) m.pool = {};
+  const n = m.hist[COMPANIES[0].id].length;
+  for (const c of COMPANIES) {
+    if (m.prices[c.id] != null) continue;
+    m.prices[c.id] = c.base;
+    m.hist[c.id] = Array(n).fill(c.base);
+    if (m.long) for (const L of [m.long.h, m.long.d]) L.p[c.id] = Array(L.t.length).fill(c.base);
+  }
 }
 
 // Fait avancer le marché jusqu'à maintenant (une étape par minute écoulée). Renvoie true si quelque chose a bougé.
 export function advance(m, now, rng) {
   const t = Math.floor(now / MIN);
+  migrate(m);
   if (!m.long) seedLong(m);
   let steps = t - m.t;
   if (steps <= 0) return false;
@@ -42,14 +62,15 @@ export function advance(m, now, rng) {
     const at = (t - s + 1) * MIN;
     for (const c of COMPANIES) {
       let p = m.prices[c.id];
-      let lr = -REVERT * Math.log(p / c.base) + SIGMA * gauss(rng);
-      if (rng() < NEWS_P) {
-        const upNews = rng() < 0.5, jump = 0.04 + rng() * 0.12;
+      let lr = -(c.revert ?? REVERT) * Math.log(p / c.base) + (c.sigma ?? SIGMA) * gauss(rng);
+      if (rng() < (c.newsP ?? NEWS_P)) {
+        const [j0, j1] = c.jump || [0.04, 0.16];
+        const upNews = rng() < 0.5, jump = j0 + rng() * (j1 - j0);
         lr += Math.log(upNews ? 1 + jump : 1 - jump);
         const list = NEWS[c.id][upNews ? 'up' : 'down'];
         m.news.unshift({ at, co: c.id, text: list[Math.floor(rng() * list.length)], pct: r2((upNews ? jump : -jump) * 100) });
       }
-      p = Math.max(0.5, p * Math.exp(lr));
+      p = Math.max(c.floor ?? FLOOR, p * Math.exp(lr));
       m.prices[c.id] = r2(p);
       const h = m.hist[c.id];
       h.push(m.prices[c.id]);

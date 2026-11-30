@@ -1,4 +1,4 @@
-// Page Bourse : Caca Cola, Children, Peer. Le cours vient du serveur (ou du navigateur en solo).
+// Page Bourse : Caca Cola, Children, Peer, Cyberdickk. Le cours vient du serveur (ou du navigateur en solo).
 import { casino, mountShell, $, eur, nf2, esc, toast, sfx } from '../core.js';
 import { mountFeed, betControl } from '../widgets.js';
 import { COMPANIES, FEE } from '../engine/market.js';
@@ -25,6 +25,8 @@ export const LOGOS = {
   // façon Kinder : le C en noir, le reste en rouge, sur blanc
   children: '<svg viewBox="0 0 120 46" aria-hidden="true"><rect width="120" height="46" fill="#fff"/><text x="60" y="31" text-anchor="middle" font-family="DM Sans, Arial Rounded MT Bold, Arial, sans-serif" font-weight="800" font-size="23" letter-spacing="-0.5"><tspan fill="#181818">C</tspan><tspan fill="#de0607">hildren</tspan></text></svg>',
   // une poire croquée, comme une pomme célèbre
+  // le memecoin : sa mascotte (image du jeu)
+  cyber: '<img src="img/cyberdickk.webp" alt="" width="46" height="46" loading="lazy" decoding="async">',
   peer: '<svg viewBox="0 0 120 46" aria-hidden="true"><rect width="120" height="46" fill="#1d1d1f"/><g transform="translate(46 4)" fill="#d6d6d6"><path d="M14 9c-1-4 1-7 5-8-1 4-2 6-5 8z"/><path d="M14 10c-4 0-6 3-6 7 0 3-6 6-6 13 0 6 5 10 12 10s12-4 12-10c0-7-6-10-6-13 0-1-.3-2-.7-3a4 4 0 1 1-3.6-4H14z"/></g><text x="84" y="28" font-family="DM Sans, Arial, sans-serif" font-weight="700" font-size="13" fill="#d6d6d6">Peer</text></svg>',
 };
 
@@ -48,11 +50,22 @@ function render() {
   $('coPrice').textContent = nf2.format(mk.prices[sel]) + ' €';
   $('coChg').innerHTML = `<span class="${ch >= 0 ? 'up' : 'down'}">${pctTxt(ch)}</span>`;
   chart(pts);
+  goalBar(c);
   $('news').innerHTML = mk.news.length ? mk.news.map((n) => {
     const co = COMPANIES.find((x) => x.id === n.co);
     return `<li><time>${new Date(n.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</time><span><b>${esc(co ? co.name : '')}</b> : ${esc(n.text)}</span><span class="${n.pct >= 0 ? 'up' : 'down'}">${pctTxt(n.pct)}</span></li>`;
   }).join('') : '<li><span></span><span class="muted">Pas d’actu pour l’instant.</span><span></span></li>';
   holdings();
+}
+// Barre « argent total investi » : seulement pour une entreprise qui a un objectif (Cyberdickk), total de tous les joueurs
+function goalBar(c) {
+  const el = $('goal');
+  el.hidden = !c.goal;
+  if (!c.goal) return;
+  const got = (mk.pool && mk.pool[c.id]) || 0, done = got >= c.goal;
+  el.classList.toggle('done', done);
+  el.innerHTML = `<div class="gh"><span class="h-label" style="margin:0">Argent total investi</span><b>${eur(got)} / ${eur(c.goal)}</b></div>
+    <div class="bar" role="progressbar" aria-label="Argent total investi" aria-valuemin="0" aria-valuemax="${c.goal}" aria-valuenow="${Math.min(got, c.goal)}"><i style="width:${Math.min(100, (got / c.goal) * 100).toFixed(1)}%"></i></div>${done ? '<small class="up">Objectif atteint !</small>' : ''}`;
 }
 // cours affichés : { v: cours, t: minute de chaque point }
 function points() {

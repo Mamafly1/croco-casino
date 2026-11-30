@@ -915,7 +915,7 @@ export class Casino extends DurableObject {
     }
     if (msg.t === 'market') {
       const m = await this.market();
-      return this.send(ws, { t: 'res', id: msg.id, ok: true, result: { prices: m.prices, hist: m.hist, news: m.news, t: m.t, s: msg.span != null ? series(m, Math.max(0, Number(msg.span) || 0)) : undefined } });
+      return this.send(ws, { t: 'res', id: msg.id, ok: true, result: { prices: m.prices, hist: m.hist, news: m.news, pool: m.pool, t: m.t, s: msg.span != null ? series(m, Math.max(0, Number(msg.span) || 0)) : undefined } });
     }
     if (msg.t === 'hist') {
       // 400 mouvements plus anciens que « before » (le plus récent d'abord)
@@ -957,8 +957,9 @@ export class Casino extends DurableObject {
       else if (msg.game === 'rps' && ['duel', 'accept', 'cancel', 'move', 'decline'].includes(msg.action)) res = await this.duel(pl, msg.action, msg.params || {});
       else if (msg.game === 'c4') res = await this.c4Action(pl, msg.action, msg.params || {});
       else {
-        if (msg.game === 'stocks') ctx.prices = (await this.market()).prices;
+        if (msg.game === 'stocks') { const m = await this.market(); ctx.prices = m.prices; ctx.pool = m.pool; }
         res = run(pl.p, msg.game, msg.action, msg.params || {}, ctx);
+        if (msg.game === 'stocks' && msg.action === 'buy') await this.ctx.storage.put('market', this.mk); // garde le total investi
       }
       this.bonusNow = this.boostGame(pl, msg.game, msg.action, res);
       this.save(pl);

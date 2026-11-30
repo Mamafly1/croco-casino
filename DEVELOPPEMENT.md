@@ -49,3 +49,9 @@ comparer le retour obtenu au retour calculé.
   curieux peut connaître ses prochains objets et choisir sa caisse. Accepté par l'utilisateur (site entre amis).
 - **Banc de test 3D :** lien « Test 3D » sur la page des caisses (ou `caisses.html?dev=1`). Mesure SkinHub et copie le journal.
 
+## Bourse
+
+- **Entreprises :** `COMPANIES` dans `js/engine/market.js`. Chacune peut avoir ses réglages (`sigma`, `revert`, `newsP`, `jump`, `floor`). Une entreprise ajoutée plus tard est mise au cours de départ dans un marché déjà lancé (`migrate`).
+- **Cyberdickk (memecoin) :** cours extrêmement instable, environ ±40 % par heure en moyenne, sauts d'actus de 15 à 50 %. Sa mascotte est `img/cyberdickk.webp`.
+- **Objectif d'événement :** `goal` (300 €) sur Cyberdickk. L'argent total investi par tous les joueurs (achats cumulés, frais compris, jamais diminué par une vente) est gardé dans `pool` du marché, côté serveur ou dans le navigateur en solo. La barre ne s'affiche que pour une entreprise qui a un `goal`.
+

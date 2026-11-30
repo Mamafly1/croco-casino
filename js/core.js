@@ -92,7 +92,7 @@ export const casino = {
     let result, soloFeed = null;
     if (!this.online) {
       const ctx = { rng, caseList: game === 'cases' ? (await loadCases()).cases : [], now: Date.now() };
-      if (game === 'stocks') ctx.prices = soloMarket().prices;
+      if (game === 'stocks') { const m = soloMarket(); ctx.prices = m.prices; ctx.pool = m.pool; }
       try {
         const before = local.p.balance;
         const r = run(local.p, game, action, params, ctx);
@@ -139,7 +139,7 @@ export const casino = {
   // Cours de la bourse (et historique d'une journée)
   // span (minutes, 0 = tout) : renvoie aussi le cours sur cette durée, pour les longues durées
   async market(span) {
-    if (!this.online) { const m = soloMarket(); return { prices: m.prices, hist: m.hist, news: m.news, t: m.t, s: span != null ? series(m, span) : undefined }; }
+    if (!this.online) { const m = soloMarket(); return { prices: m.prices, hist: m.hist, news: m.news, pool: m.pool, t: m.t, s: span != null ? series(m, span) : undefined }; }
     const res = await request(span != null ? { t: 'market', span } : { t: 'market' });
     setMarks(res.result.prices);
     return res.result;

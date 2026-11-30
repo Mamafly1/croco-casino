@@ -60,7 +60,7 @@ const DESC = {
   crash: ['Retire avant que la fusée explose.', 'Retour moyen 99 %'],
   rps: ['Pierre-feuille-ciseaux contre le croco ou en duel.', 'Retour 99 % contre le croco'],
   c4: ['Quatre à la suite en duel : chaque pion posé a une valeur, le gagnant ramasse tout.', 'Entre joueurs, 0 % pour le casino'],
-  stocks: ['Caca Cola, Children, Peer : achète, revends.', 'Frais 1 % par opération'],
+  stocks: ['Caca Cola, Children, Peer, Cyberdickk : achète, revends.', 'Frais 1 % par opération'],
 };
 $('tiles').innerHTML = Object.entries(GAME_INFO).map(([g, info]) =>
   `<a class="tile" href="${info.href}">${pixelIcon(g, 54)}<b>${info.name.toUpperCase()}</b><small>${DESC[g][0]}</small><span class="rtp">${DESC[g][1]}</span></a>`).join('');
