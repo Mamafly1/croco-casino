@@ -2,7 +2,7 @@
 // Le site reste sur GitHub Pages ; il se connecte ici en WebSocket quand js/config.js donne l'adresse.
 import { DurableObject } from 'cloudflare:workers';
 import { run, newPlayer, score, inventoryValue, stocksValue, readRouletteBets, readBet, GameError, money, GAMES, WELCOME_BONUS, activeBoost, addBoost, applyBoost, historyLabel, rpsOutcome, RPS_MOVES, RPS_MULT, GIF_MODES } from '../../js/engine/games.js';
-import { newMarket, advance, setMarks, series } from '../../js/engine/market.js';
+import { newMarket, advance, setMarks, series, COMPANIES } from '../../js/engine/market.js';
 import { timeTo } from '../../js/engine/crash.js';
 import * as c4 from '../../js/engine/c4.js';
 import { workDay, TASK_TYPES } from '../../js/engine/work.js';
@@ -41,6 +41,13 @@ const BOARDS = [
   { key: 'parties', label: 'Nombre de parties jouées', col: 'PARTIES', title: 'The Gambler', unit: 'n' },
   { key: 'rare', label: 'L’objet le plus rare du casino (encore dans l’inventaire)', col: 'RARETÉ', title: 'Ich Ich', unit: 'rare' },
 ];
+// Evergreen 2 : les jeux joués depuis la console, et la boutique VIP (prix en euros du site)
+const DS_GAMES = ['slots', 'plinko', 'rps', 'blackjack', 'crash', 'cases', 'stocks', 'evergreen'];
+const DS_COSM = [
+  { id: 'lunettes', nom: 'Lunettes de soleil', prix: 15 },
+  { id: 'couronne', nom: 'Couronne de croco', prix: 30 },
+  { id: 'chapeau', nom: 'Haut-de-forme doré', prix: 60 },
+];
 const NAME_RE = /^[\p{L}\p{N} _.\-]{2,16}$/u;
 
 export default {
@@ -51,6 +58,7 @@ export default {
     if (url.pathname === '/gifs') return gifRoute(request, env, ctx, url);
     if (url.pathname === '/gifproxy') return gifProxyRoute(request, env, ctx, url);
     if (url.pathname === '/media' || url.pathname.startsWith('/media/')) return mediaRoute(request, env, url);
+    if (url.pathname === '/ds') return dsRoute(request, env);
     if (url.pathname !== '/ws') return new Response('Croco Casino : rien ici.', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('WebSocket attendu', { status: 426 });
     const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -176,6 +184,35 @@ async function mediaRoute(request, env, url) {
     return new Response(res.body, { status: res.status, headers: { ...h, 'Content-Type': res.headers.get('Content-Type') || 'text/plain', 'Cache-Control': res.ok ? 'public, max-age=31536000, immutable' : 'no-store' } });
   }
   return json(405, { error: 'Méthode non autorisée.' }, h);
+}
+
+// Evergreen 2 (le jeu 3DS de Mamafly1) : les consoles jouent ici en HTTPS (POST JSON), avec les mêmes comptes et les
+// mêmes règles que le site (voir Casino.ds). Pas de CORS : ce ne sont pas des navigateurs.
+async function dsRoute(request, env) {
+  if (request.method !== 'POST') return new Response('POST attendu', { status: 405 });
+  const stub = env.CASINO.get(env.CASINO.idFromName('main'));
+  return stub.fetch(new Request('https://do/ds', { method: 'POST', body: await request.text() }));
+}
+
+// Résultat d'un coup, mis à plat pour la console (des nombres et des textes, pas d'objets imbriqués)
+function dsView(game, r) {
+  if (game === 'slots') return { stops: r.stops, payout: r.payout, mult: r.mult };
+  if (game === 'plinko') return { path: r.path, k: r.k, mult: r.mult, payout: r.payout };
+  if (game === 'rps') return { other: ['pierre', 'feuille', 'ciseaux'].indexOf(r.other), payout: r.payout };
+  if (game === 'crash') return { flying: r.flying ? 1 : 0, done: r.done ? 1 : 0, idle: r.idle ? 1 : 0, mult: r.mult || 0, point: r.point || 0, payout: r.payout || 0 };
+  if (game === 'blackjack') {
+    const h = r.hand, o = { d: h.dealer.join(','), ph: h.phase === 'done' ? 2 : 1, act: h.active, can: h.can.join(','), nh: h.hands.length, payout: r.payout || 0 };
+    h.hands.forEach((x, i) => { o['h' + i] = x.cards.join(','); o['b' + i] = x.bet; o['r' + i] = x.result || ''; });
+    return o;
+  }
+  return { payout: r.payout || 0 };
+}
+// La bourse pour la console : les 4 cours, les 48 dernières minutes de chacun, les 2 dernières actus
+function dsMarket(m) {
+  const o = { p: COMPANIES.map((c) => m.prices[c.id]) };
+  COMPANIES.forEach((c, i) => { o['h' + i] = m.hist[c.id].slice(-48); });
+  (m.news || []).slice(0, 2).forEach((n, i) => { o['nc' + i] = COMPANIES.findIndex((c) => c.id === n.co); o['np' + i] = n.pct; o['nt' + i] = n.text; });
+  return o;
 }
 
 async function sha256(s) {
@@ -520,6 +557,7 @@ export class Casino extends DurableObject {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === '/admin') return this.admin(request);
+    if (path === '/ds') return this.ds(request);
     if (path === '/media' && request.method === 'POST') {
       const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
       this.sql.exec('INSERT INTO media (id, type, data, created) VALUES (?, ?, ?, ?)', id, request.headers.get('Content-Type'), await request.arrayBuffer(), Date.now());
@@ -845,11 +883,12 @@ export class Casino extends DurableObject {
     if (row) return this.welcome(ws, row.id);
     this.askLogin(ws);
   }
-  async register(ws, msg) {
-    const name = String(msg.name || '').trim(), pin = String(msg.pin || '');
-    if (!NAME_RE.test(name)) return this.askLogin(ws, 'Pseudo : 2 à 16 caractères.');
-    if (!/^\d{4}$/.test(pin)) return this.askLogin(ws, 'Le code fait 4 chiffres.');
-    if (this.sql.exec('SELECT 1 FROM players WHERE name = ?', name).toArray().length) return this.askLogin(ws, 'Pseudo déjà pris.');
+  // Nouveau compte : { id } ou { error } (site et Evergreen 2)
+  async createPlayer(nameIn, pinIn) {
+    const name = String(nameIn || '').trim(), pin = String(pinIn || '');
+    if (!NAME_RE.test(name)) return { error: 'Pseudo : 2 à 16 caractères.' };
+    if (!/^\d{4}$/.test(pin)) return { error: 'Le code fait 4 chiffres.' };
+    if (this.sql.exec('SELECT 1 FROM players WHERE name = ?', name).toArray().length) return { error: 'Pseudo déjà pris.' };
     const salt = crypto.randomUUID();
     const start = newPlayer();
     start.balance = WELCOME_BONUS; // cadeau de bienvenue : ce n'est pas un dépôt
@@ -857,18 +896,24 @@ export class Casino extends DurableObject {
       name, 'compte:' + crypto.randomUUID(), JSON.stringify(start), Date.now(), `${salt}:${await this.pinHash(pin, salt)}`, score(start));
     const id = this.sql.exec('SELECT id FROM players WHERE name = ?', name).one().id;
     this.addHist(id, WELCOME_BONUS, WELCOME_BONUS, 'Cadeau de bienvenue', 'wallet'); // le graphique du profil part de là
-    await this.remember(msg.token, id);
-    return this.welcome(ws, id);
+    return { id };
   }
-  async login(ws, msg) {
-    const name = String(msg.name || '').trim(), pin = String(msg.pin || '');
+  async register(ws, msg) {
+    const r = await this.createPlayer(msg.name, msg.pin);
+    if (r.error) return this.askLogin(ws, r.error);
+    await this.remember(msg.token, r.id);
+    return this.welcome(ws, r.id);
+  }
+  // Le nom et le code : { id } si c'est bon, sinon { error } (site et Evergreen 2)
+  async checkPin(nameIn, pinIn) {
+    const name = String(nameIn || '').trim(), pin = String(pinIn || '');
     const row = this.sql.exec('SELECT id, name, pin FROM players WHERE name = ?', name).toArray()[0];
-    if (!row) return this.askLogin(ws, 'Joueur inconnu.');
+    if (!row) return { error: 'Joueur inconnu.' };
     const key = row.name.toLowerCase(), f = this.fails.get(key) || { n: 0, until: 0 };
-    if (f.until > Date.now()) return this.askLogin(ws, 'Trop d’essais, réessaie dans 1 min.');
+    if (f.until > Date.now()) return { error: 'Trop d’essais, réessaie dans 1 min.' };
     if (!row.pin) {
       // Compte créé avant les codes : le premier code tapé devient le sien
-      if (!/^\d{4}$/.test(pin)) return this.askLogin(ws, 'Le code fait 4 chiffres.');
+      if (!/^\d{4}$/.test(pin)) return { error: 'Le code fait 4 chiffres.' };
       const salt = crypto.randomUUID();
       this.sql.exec('UPDATE players SET pin = ? WHERE id = ?', `${salt}:${await this.pinHash(pin, salt)}`, row.id);
     } else {
@@ -877,12 +922,17 @@ export class Casino extends DurableObject {
         f.n++;
         if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; }
         this.fails.set(key, f);
-        return this.askLogin(ws, f.until > Date.now() ? 'Trop d’essais, réessaie dans 1 min.' : 'Code incorrect.');
+        return { error: f.until > Date.now() ? 'Trop d’essais, réessaie dans 1 min.' : 'Code incorrect.' };
       }
     }
     this.fails.delete(key);
-    await this.remember(msg.token, row.id);
-    return this.welcome(ws, row.id);
+    return { id: row.id };
+  }
+  async login(ws, msg) {
+    const r = await this.checkPin(msg.name, msg.pin);
+    if (r.error) return this.askLogin(ws, r.error);
+    await this.remember(msg.token, r.id);
+    return this.welcome(ws, r.id);
   }
   async logout(ws, msg) {
     if (typeof msg.token === 'string') this.sql.exec('DELETE FROM tokens WHERE token = ?', await sha256(msg.token));
@@ -946,6 +996,10 @@ export class Casino extends DurableObject {
       const n = this.activeCount();
       if (n !== wasActive) this.broadcast(this.online());
     }
+    this.send(ws, { t: 'res', id: msg.id, ...(await this.play(pl, msg)) });
+  }
+  // Un coup dans un jeu (site et Evergreen 2) : { ok: true, result, me } ou { ok: false, error }
+  async play(pl, msg) {
     try {
       let res;
       const before = pl.p.balance, playedBefore = totalPlayed(pl.p);
@@ -956,6 +1010,7 @@ export class Casino extends DurableObject {
       else if (msg.game === 'account') res = await this.account(pl, msg.action, msg.params || {});
       else if (msg.game === 'rps' && ['duel', 'accept', 'cancel', 'move', 'decline'].includes(msg.action)) res = await this.duel(pl, msg.action, msg.params || {});
       else if (msg.game === 'c4') res = await this.c4Action(pl, msg.action, msg.params || {});
+      else if (msg.game === 'evergreen') res = this.dsShop(pl, msg.action, msg.params || {});
       else {
         if (msg.game === 'stocks') { const m = await this.market(); ctx.prices = m.prices; ctx.pool = m.pool; }
         res = run(pl.p, msg.game, msg.action, msg.params || {}, ctx);
@@ -964,23 +1019,86 @@ export class Casino extends DurableObject {
       this.bonusNow = this.boostGame(pl, msg.game, msg.action, res);
       this.save(pl);
       this.track(pl.id, msg.game, msg.action, res, totalPlayed(pl.p) - playedBefore); // avant autoRunHist : records coup par coup
-      const d = pl.p.balance - before, label = historyLabel(msg.game, msg.action, msg.params || {}, res.result, res.feed), round = roundPhase(msg.game, msg.action, res);
+      const d = pl.p.balance - before, label = res.label || historyLabel(msg.game, msg.action, msg.params || {}, res.result, res.feed), round = roundPhase(msg.game, msg.action, res);
       if (res.noHist) { /* Croco 4 : l'historique est tenu par la partie elle-même */ }
       else if (res.feed && res.feed.run) this.autoRunHist(pl, msg.game, d, res);
       else if (round) this.roundHist(pl.id, msg.game, d, pl.p.balance, label, round);
       else this.addHist(pl.id, d, pl.p.balance, label, msg.game);
       if (msg.game === 'crash' && msg.action === 'start') this.crashTimer(pl.id);
-      this.send(ws, { t: 'res', id: msg.id, ok: true, result: res.result, me: this.me(pl) });
+      const out = { ok: true, result: res.result, me: this.me(pl) };
       if (msg.game === 'blackjack') this.updateTable(pl);
       if (res.feed) this.pushFeed({ name: pl.name, at: Date.now(), ...res.feed });
       this.boardSoon();
       this.bonusNow = 0;
+      return out;
     } catch (e) {
       this.bonusNow = 0;
       const error = e instanceof GameError ? e.message : 'Erreur du serveur.';
       if (!(e instanceof GameError)) console.error(e);
-      this.send(ws, { t: 'res', id: msg.id, ok: false, error });
+      return { ok: false, error };
     }
+  }
+
+  // ---------- Evergreen 2 (le jeu 3DS de Mamafly1) ----------
+  // Les consoles envoient { t, token, ... } en POST sur /ds et reçoivent un JSON plat, facile à lire en C.
+  // Mêmes comptes, mêmes règles, même historique que le site ; seuls les jeux solo y sont (pas la roulette partagée
+  // ni les duels). La boutique VIP vend des cosmétiques du jeu (jamais de pièces du jeu : les deux argents ne se
+  // mélangent pas).
+  async ds(request) {
+    const rep = (o) => new Response(JSON.stringify(o), { headers: { 'Content-Type': 'application/json' } });
+    let msg;
+    try { msg = JSON.parse(await request.text()); } catch { return rep({ ok: 0, err: 'Requête illisible.' }); }
+    if (msg.t === 'login' || msg.t === 'register') {
+      if (typeof msg.token !== 'string' || msg.token.length < 20) return rep({ ok: 0, err: 'Jeton manquant.' });
+      const r = msg.t === 'login' ? await this.checkPin(msg.name, msg.pin) : await this.createPlayer(msg.name, msg.pin);
+      if (r.error) return rep({ ok: 0, err: r.error });
+      await this.remember(msg.token, r.id);
+      return rep({ ok: 1, ...this.dsMe(this.load(r.id)) });
+    }
+    const row = await this.checkToken(msg.token);
+    const pl = row && this.load(row.id);
+    if (!pl) return rep({ ok: 0, err: 'Connecte-toi.', login: 1 });
+    this.sql.exec('UPDATE players SET seen = ? WHERE id = ?', Date.now(), pl.id);
+    if (msg.t === 'moi') return rep({ ok: 1, ...this.dsMe(pl) });
+    if (msg.t === 'market') return rep({ ok: 1, ...dsMarket(await this.market()), ...this.dsMe(pl) });
+    if (msg.t === 'logout') { this.sql.exec('DELETE FROM tokens WHERE token = ?', await sha256(msg.token)); return rep({ ok: 1 }); }
+    if (msg.t !== 'req') return rep({ ok: 0, err: 'Requête inconnue.' });
+    if (!this.allow(pl.id)) return rep({ ok: 0, err: 'Doucement : trop de requêtes.' });
+    if (!DS_GAMES.includes(msg.game)) return rep({ ok: 0, err: 'Ce jeu se joue sur le site.' });
+    // la caisse : sur la console, l'objet est revendu tout de suite (une seule requête)
+    if (msg.game === 'cases' && msg.action === 'dsopen') {
+      const o = await this.play(pl, { game: 'cases', action: 'open', params: { caseId: (msg.params || {}).caseId } });
+      if (!o.ok) return rep({ ok: 0, err: o.error });
+      const it = o.result.item, s = await this.play(this.load(pl.id), { game: 'cases', action: 'sell', params: { uid: it.uid } });
+      if (!s.ok) return rep({ ok: 0, err: s.error });
+      return rep({ ok: 1, n: it.n, tier: ['milspec', 'restricted', 'classified', 'covert', 'rare'].indexOf(it.t), wear: it.wear || '', st: it.st ? 1 : 0, value: it.value, ...this.dsMe(this.load(pl.id)) });
+    }
+    const r = await this.play(pl, { game: msg.game, action: msg.action, params: msg.params || {} });
+    if (!r.ok) return rep({ ok: 0, err: r.error });
+    return rep({ ok: 1, ...dsView(msg.game, r.result), ...this.dsMe(this.load(pl.id)) });
+  }
+  dsMe(pl) {
+    const p = pl.p, sc = score(p);
+    const rank = this.sql.exec('SELECT COUNT(*) AS n FROM players WHERE score > ?', sc).one().n + 1;
+    const st = p.stocks || {};
+    return {
+      nom: pl.name, bal: p.balance, rang: rank, score: sc,
+      sh: COMPANIES.map((c) => (st[c.id] ? st[c.id].sh : 0)), ct: COMPANIES.map((c) => (st[c.id] ? st[c.id].cost : 0)),
+      cosm: ((p.evergreen || {}).cosm || []).join(','),
+    };
+  }
+  // La boutique VIP d'Evergreen 2 : des cosmétiques du jeu, payés avec l'argent du site
+  dsShop(pl, action, params) {
+    const p = pl.p;
+    if (!p.evergreen) p.evergreen = { cosm: [] };
+    if (action !== 'buy') throw new GameError('Action inconnue.');
+    const c = DS_COSM.find((x) => x.id === params.id);
+    if (!c) throw new GameError('Objet inconnu.');
+    if (p.evergreen.cosm.includes(c.id)) throw new GameError('Tu l’as déjà.');
+    if (c.prix > p.balance + 1e-9) throw new GameError('Solde insuffisant.');
+    p.balance = money(p.balance - c.prix);
+    p.evergreen.cosm.push(c.id);
+    return { result: { id: c.id, payout: 0, balance: p.balance }, label: `Evergreen 2 : ${c.nom}` };
   }
   async webSocketClose(ws) {
     try { ws.close(); } catch {}

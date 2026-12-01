@@ -77,3 +77,18 @@ python -m http.server 8000            # le site
 Mets temporairement `SERVER_URL = 'http://127.0.0.1:8787'` dans `js/config.js` et ouvre
 <http://localhost:8000> dans deux navigateurs différents. Pense à remettre l’adresse de production
 (ou une chaîne vide) avant de pousser.
+
+## Evergreen 2 (le jeu 3DS) : l'adresse `/ds`
+
+Les consoles (2DS, 3DS) jouent au vrai Croco Casino depuis le jeu Evergreen 2, avec le même compte que sur le site
+(pseudo + code à 4 chiffres) : `POST https://croco-casino.TON-NOM.workers.dev/ds`, un JSON dans le corps, une réponse
+JSON « à plat » (facile à lire en C). Mêmes règles (`js/engine/`), même historique, même classement.
+
+- `{ t: 'login' | 'register', name, pin, token }` : connexion (ou nouveau compte) ; `token` est un jeton tiré au hasard
+  par la console, gardé dans sa sauvegarde (comme le jeton du navigateur).
+- `{ t: 'moi' | 'market' | 'logout', token }` : le compte (solde, rang, actions, cosmétiques), la bourse, la déconnexion.
+- `{ t: 'req', token, game, action, params }` : un coup, seulement dans les jeux solo (`DS_GAMES` : machine à sous,
+  Plinko, chifoumi contre le croco, blackjack, fusée, caisse, bourse) ; la caisse (`cases` / `dsopen`) est ouverte et
+  revendue d'un coup.
+- `game: 'evergreen'`, `action: 'buy'` : la **boutique VIP** du jeu (`DS_COSM`) : des cosmétiques d'Evergreen 2 payés
+  avec l'argent du site. Jamais de pièces du jeu : les deux argents ne se mélangent pas.
