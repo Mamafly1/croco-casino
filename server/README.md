@@ -86,6 +86,8 @@ JSON « à plat » (facile à lire en C). Mêmes règles (`js/engine/`), même h
 
 - `{ t: 'login' | 'register', name, pin, token }` : connexion (ou nouveau compte) ; `token` est un jeton tiré au hasard
   par la console, gardé dans sa sauvegarde (comme le jeton du navigateur).
+- `{ t: 'users' }` : la liste des comptes (par classement, 60 au plus : `names` séparés par `|`), pour que la console
+  montre « qui es-tu ? » au lieu de faire écrire le pseudo.
 - `{ t: 'moi' | 'market' | 'logout', token }` : le compte (solde, rang, actions, cosmétiques), la bourse, la déconnexion.
 - `{ t: 'req', token, game, action, params }` : un coup, seulement dans les jeux solo (`DS_GAMES` : machine à sous,
   Plinko, chifoumi contre le croco, blackjack, fusée, caisse, bourse) ; la caisse (`cases` / `dsopen`) est ouverte et

@@ -1055,6 +1055,10 @@ export class Casino extends DurableObject {
       await this.remember(msg.token, r.id);
       return rep({ ok: 1, ...this.dsMe(this.load(r.id)) });
     }
+    if (msg.t === 'users') {  // la liste des comptes (par classement), pour choisir le sien sur la console
+      const rows = this.sql.exec('SELECT name FROM players ORDER BY score DESC LIMIT 60').toArray();
+      return rep({ ok: 1, n: rows.length, names: rows.map((r) => r.name).join('|') });
+    }
     const row = await this.checkToken(msg.token);
     const pl = row && this.load(row.id);
     if (!pl) return rep({ ok: 0, err: 'Connecte-toi.', login: 1 });
