@@ -1059,6 +1059,23 @@ export class Casino extends DurableObject {
       const rows = this.sql.exec('SELECT name FROM players ORDER BY score DESC LIMIT 60').toArray();
       return rep({ ok: 1, n: rows.length, names: rows.map((r) => r.name).join('|') });
     }
+    if (msg.t === 'lb') {  // un classement du site, une page à la fois (public : noms et chiffres, jamais de codes) ; p = 0 « argent total », puis les 8 autres
+      const list = this.boardData().list, n = list.length + 1, p = Math.max(0, Math.min(n - 1, msg.p | 0));
+      const grp = (v, d) => { const [a, b] = Math.abs(v).toFixed(d).split('.'); return a.replace(/\B(?=(\d{3})+$)/g, ' ') + (b ? ',' + b : ''); };
+      const eu = (v) => (v < 0 ? '-' : '') + grp(v, 2) + ' €';
+      let titre, sous, col, noms, vals;
+      if (p === 0) {
+        const rows = this.board().slice(0, 10);
+        titre = 'ARGENT TOTAL'; sous = 'Le plus riche du casino'; col = 'ARGENT';
+        noms = rows.map((r) => r.name); vals = rows.map((r) => (r.score > 0.004 ? '+' : '') + eu(r.score));
+      } else {
+        const b = list[p - 1];
+        titre = b.title.toUpperCase(); sous = b.label; col = b.col || '';
+        noms = b.rows.map((r) => r.name);
+        vals = b.rows.map((r) => (b.unit === 'eur' ? eu(r.v) : b.unit === 'x' ? '×' + grp(r.v, r.v < 10 ? 2 : 0) : b.unit === 'rare' ? '1 sur ' + grp(r.v, 0) : grp(r.v, 0)));
+      }
+      return rep({ ok: 1, n, p, titre, sous, col, k: noms.length, noms: noms.join('|'), vals: vals.join('|') });
+    }
     const row = await this.checkToken(msg.token);
     const pl = row && this.load(row.id);
     if (!pl) return rep({ ok: 0, err: 'Connecte-toi.', login: 1 });
