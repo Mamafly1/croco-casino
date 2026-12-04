@@ -153,6 +153,31 @@ export function readRouletteBets(p, raw) {
   return { bets, total };
 }
 
+// Evergreen 2 (la console de Mamafly1) : les jeux solo se jouent sur la console, sans attendre le serveur, et le total de chaque
+// jeu arrive en un seul paquet quand le joueur ferme la machine. Un total = { g: jeu, n: tours, b: mises, p: gains, m: meilleur
+// multiplicateur, w: meilleur gain net }, en centimes. Le solde, les parties jouées et les records suivent ; l'historique et les
+// classements sont tenus par le serveur (voir Casino.dsSync). Contrôles légers : formes, mise minimum par tour, gain plausible.
+export const SYNC_GAMES = ['slots', 'plinko', 'blackjack', 'crash', 'rps'];
+const SYNC_MAX_TOURS = 5000, SYNC_MAX_MULT = 1000;
+export function applySync(p, rounds) {
+  if (!Array.isArray(rounds) || !rounds.length || rounds.length > SYNC_GAMES.length) throw new GameError('Envoi illisible.');
+  const done = new Set(), out = [];
+  let net = 0;
+  for (const r of rounds) {
+    if (!r || !SYNC_GAMES.includes(r.g) || done.has(r.g)) throw new GameError('Envoi illisible.');
+    done.add(r.g);
+    const n = Math.floor(Number(r.n)), bet = money(Number(r.b) / 100), pay = money(Number(r.p) / 100);
+    if (!(n >= 1 && n <= SYNC_MAX_TOURS) || !Number.isFinite(bet) || !Number.isFinite(pay)) throw new GameError('Envoi illisible.');
+    if (bet < n * MIN_BET - 1e-9 || pay < 0 || pay > bet * SYNC_MAX_MULT) throw new GameError('Envoi refusé.');
+    const mult = Math.max(0, Math.min(SYNC_MAX_MULT, Number(r.m) / 100 || 0)), win = Math.max(0, Math.min(pay, money(Number(r.w) / 100 || 0)));
+    p.played[r.g] = (p.played[r.g] || 0) + n;
+    net = money(net + pay - bet);
+    out.push({ g: r.g, n, bet, pay, mult, win, d: money(pay - bet) });
+  }
+  p.balance = money(Math.max(0, p.balance + net)); // (jamais sous zéro : une partie jouée sur le site entre-temps ne fait pas de dette)
+  return { rounds: out, net };
+}
+
 function played(p, game) { p.played[game] = (p.played[game] || 0) + 1; }
 
 function uid(rng) {

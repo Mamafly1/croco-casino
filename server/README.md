@@ -92,5 +92,13 @@ JSON « à plat » (facile à lire en C). Mêmes règles (`js/engine/`), même h
 - `{ t: 'req', token, game, action, params }` : un coup, seulement dans les jeux solo (`DS_GAMES` : machine à sous,
   Plinko, chifoumi contre le croco, blackjack, fusée, caisse, bourse) ; la caisse (`cases` / `dsopen`) est ouverte et
   revendue d'un coup.
+- `{ t: 'sync', token, sid, r: [{ g, n, b, p, m, w }, …] }` (04/12) : les tours joués **sur la console** (`SYNC_GAMES` : machine à
+  sous, Plinko, blackjack, fusée, chifoumi), envoyés d'un coup quand le joueur ferme la machine, au lieu d'une requête par
+  coup. Pour chaque jeu : `n` tours, `b` total misé, `p` total gagné, `m` meilleur multiplicateur (×100), `w` meilleur
+  gain net, tout en centimes. Le serveur applique le total (`applySync` dans `js/engine/games.js` : solde jamais sous 0,
+  parties jouées ; puis `Casino.dsSync` : records et une ligne d'historique par jeu) avec des contrôles légers (forme,
+  mise minimum par tour, gain ≤ 1 000 × la mise). `sid` identifie l'envoi : s'il arrive deux fois (réponse perdue), le
+  second n'est pas compté. **Le serveur ne tire plus ces tours : il croit la console** (ils sont quelques potes ; ne pas
+  ouvrir ça au public sans un vrai contrôle). Les caisses et la bourse restent une requête par action (`req`).
 - `game: 'evergreen'`, `action: 'buy'` : la **boutique VIP** du jeu (`DS_COSM`) : des cosmétiques d'Evergreen 2 payés
   avec l'argent du site. Jamais de pièces du jeu : les deux argents ne se mélangent pas.

@@ -1,7 +1,7 @@
 // Serveur multijoueur de Croco Casino : un Worker Cloudflare + un Durable Object (stockage SQLite).
 // Le site reste sur GitHub Pages ; il se connecte ici en WebSocket quand js/config.js donne l'adresse.
 import { DurableObject } from 'cloudflare:workers';
-import { run, newPlayer, score, inventoryValue, stocksValue, readRouletteBets, readBet, GameError, money, GAMES, WELCOME_BONUS, activeBoost, addBoost, applyBoost, historyLabel, rpsOutcome, RPS_MOVES, RPS_MULT, GIF_MODES } from '../../js/engine/games.js';
+import { run, newPlayer, score, inventoryValue, stocksValue, readRouletteBets, readBet, GameError, money, GAMES, WELCOME_BONUS, activeBoost, addBoost, applyBoost, applySync, historyLabel, rpsOutcome, RPS_MOVES, RPS_MULT, GIF_MODES } from '../../js/engine/games.js';
 import { newMarket, advance, setMarks, series, COMPANIES } from '../../js/engine/market.js';
 import { timeTo } from '../../js/engine/crash.js';
 import * as c4 from '../../js/engine/c4.js';
@@ -1083,8 +1083,15 @@ export class Casino extends DurableObject {
     if (msg.t === 'moi') return rep({ ok: 1, ...this.dsMe(pl) });
     if (msg.t === 'market') return rep({ ok: 1, ...dsMarket(await this.market()), ...this.dsMe(pl) });
     if (msg.t === 'logout') { this.sql.exec('DELETE FROM tokens WHERE token = ?', await sha256(msg.token)); return rep({ ok: 1 }); }
-    if (msg.t !== 'req') return rep({ ok: 0, err: 'Requête inconnue.' });
+    if (msg.t !== 'req' && msg.t !== 'sync') return rep({ ok: 0, err: 'Requête inconnue.' });
     if (!this.allow(pl.id)) return rep({ ok: 0, err: 'Doucement : trop de requêtes.' });
+    if (msg.t === 'sync') {  // les tours joués sur la console, envoyés d'un coup quand le joueur ferme la machine
+      try { this.dsSync(pl, msg); } catch (e) {
+        if (!(e instanceof GameError)) console.error(e);
+        return rep({ ok: 0, err: e instanceof GameError ? e.message : 'Erreur du serveur.' });
+      }
+      return rep({ ok: 1, ...this.dsMe(this.load(pl.id)) });
+    }
     if (!DS_GAMES.includes(msg.game)) return rep({ ok: 0, err: 'Ce jeu se joue sur le site.' });
     // la caisse : sur la console, l'objet est revendu tout de suite (une seule requête)
     if (msg.game === 'cases' && msg.action === 'dsopen') {
@@ -1097,6 +1104,27 @@ export class Casino extends DurableObject {
     const r = await this.play(pl, { game: msg.game, action: msg.action, params: msg.params || {} });
     if (!r.ok) return rep({ ok: 0, err: r.error });
     return rep({ ok: 1, ...dsView(msg.game, r.result), ...this.dsMe(this.load(pl.id)) });
+  }
+  // Les tours d'une console (voir applySync) : un envoi déjà pris (même sid, réponse perdue) n'est pas compté deux fois.
+  // Une ligne d'historique par jeu, et les records / parties comme si les tours avaient été joués ici.
+  dsSync(pl, msg) {
+    const p = pl.p;
+    if (!p.evergreen) p.evergreen = { cosm: [] };
+    if (typeof msg.sid === 'number' && msg.sid > 0 && p.evergreen.sync === msg.sid) return;
+    let b = p.balance;
+    const { rounds } = applySync(p, msg.r);
+    if (typeof msg.sid === 'number' && msg.sid > 0) p.evergreen.sync = msg.sid;
+    this.save(pl);
+    const LABEL = { slots: (n) => `Machine à sous : ${n} tours`, plinko: (n) => `Plinko : ${n} billes`, blackjack: (n) => `Blackjack : ${n} mains`, crash: (n) => `Fusée : ${n} vols`, rps: (n) => `Chifoumi : ${n} parties` };
+    this.bonusNow = 0;
+    for (const r of rounds) {
+      b = money(b + r.d);
+      this.rec(pl.id, 'parties', r.n);
+      if (r.mult > 1) this.rec(pl.id, 'mult', money(r.mult), 'max', r.g);
+      if (r.win > 0) this.winRec(pl.id, r.win, r.g);
+      if (r.d) this.sql.exec('INSERT INTO hist (player_id, at, d, b, l, g, open) VALUES (?, ?, ?, ?, ?, ?, 0)', pl.id, Date.now(), r.d, b, LABEL[r.g](r.n), r.g);
+    }
+    this.boardSoon();
   }
   dsMe(pl) {
     const p = pl.p, sc = score(p);
