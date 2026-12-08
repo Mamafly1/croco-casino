@@ -1109,6 +1109,13 @@ export class Casino extends DurableObject {
       }
       return rep({ ok: 1, ...this.dsMe(this.load(pl.id)) });
     }
+    // la roulette d'Evergreen 2 (08/12) : la console joue ses tours elle-même (envoi « sync »), mais montre les jetons posés par
+    // les autres joueurs sur le tour partagé du site : rn les noms, rc les mises « clé,centimes » de tous les autres joueurs
+    if (msg.game === 'roulette' && msg.action === 'dsetat') {
+      const v = await this.roundView(), others = v.players.filter((x) => x.name !== pl.name), cs = [];
+      for (const o of others) for (const [k, a] of Object.entries(o.bets || {})) if (cs.length < 28) cs.push(`${k},${Math.round(a * 100)}`);
+      return rep({ ok: 1, rn: others.map((x) => x.name).join('|'), rc: cs.join('|'), rph: v.phase, ...this.dsMe(pl) });  // (listes en « a|b|c » : la console les lit comme les autres)
+    }
     if (!DS_GAMES.includes(msg.game)) return rep({ ok: 0, err: 'Ce jeu se joue sur le site.' });
     // la caisse : sur la console, l'objet est revendu tout de suite (une seule requête) ; avec keep (Evergreen 2, 08/12),
     // il reste dans l'inventaire du site (comme sur le site), et se vend ensuite avec « sell » / all
@@ -1175,7 +1182,7 @@ export class Casino extends DurableObject {
     const { rounds } = applySync(p, msg.r);
     if (typeof msg.sid === 'number' && msg.sid > 0) p.evergreen.sync = msg.sid;
     this.save(pl);
-    const LABEL = { slots: (n) => `Machine à sous : ${n} tours`, plinko: (n) => `Plinko : ${n} billes`, blackjack: (n) => `Blackjack : ${n} mains`, crash: (n) => `Fusée : ${n} vols`, rps: (n) => `Chifoumi : ${n} parties` };
+    const LABEL = { slots: (n) => `Machine à sous : ${n} tours`, plinko: (n) => `Plinko : ${n} billes`, blackjack: (n) => `Blackjack : ${n} mains`, crash: (n) => `Fusée : ${n} vols`, rps: (n) => `Chifoumi : ${n} parties`, roulette: (n) => `Roulette : ${n} tours` };
     this.bonusNow = 0;
     for (const r of rounds) {
       b = money(b + r.d);
@@ -1183,6 +1190,10 @@ export class Casino extends DurableObject {
       if (r.mult > 1) this.rec(pl.id, 'mult', money(r.mult), 'max', r.g);
       if (r.win > 0) this.winRec(pl.id, r.win, r.g);
       if (r.d) this.sql.exec('INSERT INTO hist (player_id, at, d, b, l, g, open) VALUES (?, ?, ?, ?, ?, ?, 0)', pl.id, Date.now(), r.d, b, LABEL[r.g](r.n), r.g);
+      if (r.tb > 0) {  // le totem croco d'Evergreen 2 : une ligne à part dans l'historique
+        b = money(b + r.tb);
+        this.sql.exec('INSERT INTO hist (player_id, at, d, b, l, g, open) VALUES (?, ?, ?, ?, ?, ?, 0)', pl.id, Date.now(), r.tb, b, 'Bonus totem croco', r.g);
+      }
     }
     this.boardSoon();
   }
