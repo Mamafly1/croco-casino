@@ -195,6 +195,12 @@ async function dsRoute(request, env) {
 }
 
 // Résultat d'un coup, mis à plat pour la console (des nombres et des textes, pas d'objets imbriqués)
+const DS_TIERS = ['milspec', 'restricted', 'classified', 'covert', 'rare'];
+function dsInv(p) {
+  const o = { n: p.inventory.length, tot: inventoryValue(p) };
+  p.inventory.slice(0, 5).forEach((x, i) => { o['n' + i] = x.n; o['t' + i] = DS_TIERS.indexOf(x.t); o['v' + i] = x.value; o['w' + i] = x.wear || ''; o['s' + i] = x.st ? 1 : 0; });
+  return o;
+}
 function dsView(game, r) {
   if (game === 'slots') return { stops: r.stops, payout: r.payout, mult: r.mult };
   if (game === 'plinko') return { path: r.path, k: r.k, mult: r.mult, payout: r.payout };
@@ -1093,14 +1099,21 @@ export class Casino extends DurableObject {
       return rep({ ok: 1, ...this.dsMe(this.load(pl.id)) });
     }
     if (!DS_GAMES.includes(msg.game)) return rep({ ok: 0, err: 'Ce jeu se joue sur le site.' });
-    // la caisse : sur la console, l'objet est revendu tout de suite (une seule requête)
+    // la caisse : sur la console, l'objet est revendu tout de suite (une seule requête) ; avec keep (Evergreen 2, 08/12),
+    // il reste dans l'inventaire du site (comme sur le site), et se vend ensuite avec « sell » / all
     if (msg.game === 'cases' && msg.action === 'dsopen') {
+      const keep = !!(msg.params || {}).keep;
       const o = await this.play(pl, { game: 'cases', action: 'open', params: { caseId: (msg.params || {}).caseId } });
       if (!o.ok) return rep({ ok: 0, err: o.error });
-      const it = o.result.item, s = await this.play(this.load(pl.id), { game: 'cases', action: 'sell', params: { uid: it.uid } });
-      if (!s.ok) return rep({ ok: 0, err: s.error });
-      return rep({ ok: 1, n: it.n, tier: ['milspec', 'restricted', 'classified', 'covert', 'rare'].indexOf(it.t), wear: it.wear || '', st: it.st ? 1 : 0, value: it.value, ...this.dsMe(this.load(pl.id)) });
+      const it = o.result.item;
+      if (!keep) {
+        const s = await this.play(this.load(pl.id), { game: 'cases', action: 'sell', params: { uid: it.uid } });
+        if (!s.ok) return rep({ ok: 0, err: s.error });
+      }
+      return rep({ ok: 1, n: it.n, tier: DS_TIERS.indexOf(it.t), wear: it.wear || '', st: it.st ? 1 : 0, value: it.value, keep: keep ? 1 : 0, ...this.dsMe(this.load(pl.id)) });
     }
+    // l'inventaire pour la console (08/12) : le nombre d'objets, leur valeur, les 5 derniers arrivés
+    if (msg.game === 'cases' && msg.action === 'dsinv') return rep({ ok: 1, ...dsInv(pl.p), ...this.dsMe(pl) });
     const r = await this.play(pl, { game: msg.game, action: msg.action, params: msg.params || {} });
     if (!r.ok) return rep({ ok: 0, err: r.error });
     return rep({ ok: 1, ...dsView(msg.game, r.result), ...this.dsMe(this.load(pl.id)) });
