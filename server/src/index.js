@@ -42,7 +42,7 @@ const BOARDS = [
   { key: 'rare', label: 'L’objet le plus rare du casino (encore dans l’inventaire)', col: 'RARETÉ', title: 'Ich Ich', unit: 'rare' },
 ];
 // Evergreen 2 : les jeux joués depuis la console, et la boutique VIP (prix en euros du site)
-const DS_GAMES = ['slots', 'plinko', 'rps', 'blackjack', 'crash', 'cases', 'stocks', 'evergreen'];
+const DS_GAMES = ['slots', 'plinko', 'rps', 'blackjack', 'crash', 'cases', 'stocks', 'evergreen', 'c4'];
 const DS_COSM = [
   { id: 'lunettes', nom: 'Lunettes de soleil', prix: 15 },
   { id: 'couronne', nom: 'Couronne de croco', prix: 30 },
@@ -284,6 +284,8 @@ export class Casino extends DurableObject {
     this.runs = new Map(); // séries auto en cours (Plinko, machine à sous, caisses), par joueur et par jeu : une ligne d'historique et du fil par série
     this.duels = [];
     this.matches = [];
+    this.dsAt = new Map();    // Evergreen 2 (08/12) : les consoles vues dans les 75 dernières secondes (id -> { name, at })
+    this.rpsDone = new Map(); // la dernière partie de chifoumi finie de chaque joueur (la console la lit en redemandant l'état)
     this.mk = null;
     ctx.blockConcurrencyWhile(async () => {
       this.duels = (await ctx.storage.get('duels')) || [];
@@ -805,7 +807,11 @@ export class Casino extends DurableObject {
     }
     return [...names.values()];
   }
-  online(except = null) { const names = this.activeNames(except); return { t: 'online', n: names.length, names }; }
+  // Evergreen 2 (08/12) : les joueurs sur la console comptent aussi « en ligne » (pour les inviter au Croco 4, au chifoumi),
+  // mais pas pour les gifs (la console ne les reçoit pas) : activeNames reste le site seul
+  dsNames() { const since = Date.now() - 75000; return [...this.dsAt.values()].filter((x) => x.at > since).map((x) => x.name); }
+  onlineNames(except = null) { return [...new Set([...this.activeNames(except), ...this.dsNames()])]; }
+  online(except = null) { const names = this.onlineNames(except); return { t: 'online', n: names.length, names }; }
 
   addHist(id, d, b, l, g) {
     if (!d) return;
@@ -836,7 +842,7 @@ export class Casino extends DurableObject {
     return {
       name: row.name, created: row.created, seen: row.seen, rank, score: row.score, balance: p.balance, deposits: p.deposits,
       titles: this.shownTitles(this.boardData().titles[row.name] || [], row.style), heldTitles: this.boardData().titles[row.name] || [],
-      style: JSON.parse(row.style || '{}'), colors: CARD_COLORS, takenColors: this.takenColors(row.id), online: this.activeNames().includes(row.name),
+      style: JSON.parse(row.style || '{}'), colors: CARD_COLORS, takenColors: this.takenColors(row.id), online: this.onlineNames().includes(row.name),
       inventoryValue: inventoryValue(p), played: p.played,
       profit: { m10: this.profitSince(row.id, 6e5), h1: this.profitSince(row.id, 36e5), h24: this.profitSince(row.id, 864e5) },
       inventory: [...p.inventory].sort((a, b) => b.value - a.value).map((x) => ({ uid: x.uid, n: x.n, t: x.t, i: x.i, ph: x.ph, wear: x.wear, float: x.float, range: x.range, st: x.st, value: x.value, caseId: x.caseId, at: x.at })),
@@ -871,7 +877,7 @@ export class Casino extends DurableObject {
     ws.serializeAttachment({ id: pl.id, name: pl.name, at: Date.now() });
     this.send(ws, {
       t: 'welcome', me: this.me(pl), board: this.board(), boards: this.boardData().list, feed: this.feed,
-      round: await this.roundView(), table: [...this.table.values()], online: this.activeCount(), onlineNames: this.activeNames(),
+      round: await this.roundView(), table: [...this.table.values()], online: this.onlineNames().length, onlineNames: this.onlineNames(),
       duels: this.duelView(), c4: this.c4View(pl.id),
     });
     // Les gifs qu'on lui a envoyés et qu'il n'a pas encore jetés
@@ -965,7 +971,7 @@ export class Casino extends DurableObject {
     }
     if (msg.t === 'gifrm') { this.sql.exec('DELETE FROM gifts WHERE id = ? AND to_id = ?', Number(msg.gid), who.id); return; }
     if (msg.t === 'players') {
-      const on = new Set(this.activeNames());
+      const on = new Set(this.onlineNames());
       const list = this.sql.exec('SELECT name FROM players ORDER BY seen DESC LIMIT 300').toArray().map((r) => ({ name: r.name, online: on.has(r.name) }));
       return this.send(ws, { t: 'res', id: msg.id, ok: true, result: list });
     }
@@ -1086,6 +1092,11 @@ export class Casino extends DurableObject {
     const pl = row && this.load(row.id);
     if (!pl) return rep({ ok: 0, err: 'Connecte-toi.', login: 1 });
     this.sql.exec('UPDATE players SET seen = ? WHERE id = ?', Date.now(), pl.id);
+    if (msg.t === 'req' || msg.t === 'moi' || msg.t === 'market') {  // la console est là : « en ligne » pendant 75 s
+      const was = this.dsNames().includes(pl.name);
+      this.dsAt.set(pl.id, { name: pl.name, at: Date.now() });
+      if (!was) this.broadcast(this.online());
+    }
     if (msg.t === 'moi') return rep({ ok: 1, ...this.dsMe(pl) });
     if (msg.t === 'market') return rep({ ok: 1, ...dsMarket(await this.market()), ...this.dsMe(pl) });
     if (msg.t === 'logout') { this.sql.exec('DELETE FROM tokens WHERE token = ?', await sha256(msg.token)); return rep({ ok: 1 }); }
@@ -1114,9 +1125,45 @@ export class Casino extends DurableObject {
     }
     // l'inventaire pour la console (08/12) : le nombre d'objets, leur valeur, les 5 derniers arrivés
     if (msg.game === 'cases' && msg.action === 'dsinv') return rep({ ok: 1, ...dsInv(pl.p), ...this.dsMe(pl) });
+    // les duels entre joueurs (08/12) : Croco 4 et chifoumi contre quelqu'un, site ou console. La console redemande l'état
+    // (dsetat, sans rien jouer) toutes les 1,5 s ; chaque coup répond aussi avec l'état, à plat (des clés qui ne servent qu'ici)
+    if (msg.game === 'c4' || (msg.game === 'rps' && ['dsetat', 'duel', 'accept', 'cancel', 'move', 'decline'].includes(msg.action))) {
+      if (msg.action === 'dsetat') { if (msg.game === 'c4') await this.checkC4(); else await this.checkMatches(); }
+      else {
+        const r = await this.play(pl, { game: msg.game, action: msg.action, params: msg.params || {} });
+        if (!r.ok) return rep({ ok: 0, err: r.error });
+      }
+      const P = this.load(pl.id);
+      return rep({ ok: 1, ...(msg.game === 'c4' ? this.dsC4(P) : this.dsRps(P)), ...this.dsMe(P) });
+    }
     const r = await this.play(pl, { game: msg.game, action: msg.action, params: msg.params || {} });
     if (!r.ok) return rep({ ok: 0, err: r.error });
     return rep({ ok: 1, ...dsView(msg.game, r.result), ...this.dsMe(this.load(pl.id)) });
+  }
+  dsRps(pl) {
+    const me = pl.name.toLowerCase(), mv = (x) => RPS_MOVES.indexOf(x);
+    const ds = this.duels.filter((d) => d.fromId === pl.id || !d.to || d.to.toLowerCase() === me).slice(0, 6);
+    const o = { ron: this.onlineNames().filter((n) => n !== pl.name).slice(0, 12).join('|'), rdn: ds.length, rdi: ds.map((d) => d.id).join('|'),
+      rdf: ds.map((d) => d.from).join('|'), rdb: ds.map((d) => d.bet), rdm: ds.map((d) => (d.fromId === pl.id ? 1 : 0)), rdt: ds.map((d) => (d.to ? 1 : 0)) };
+    let m = this.matchOf(pl.id);
+    if (!m) { const x = this.rpsDone.get(pl.id); if (x && Date.now() - x.end < 60000) m = x; }
+    if (!m) return { ...o, rmid: '' };
+    const v = this.matchView(m, pl.id), l = v.last;
+    return { ...o, rmid: v.id, rmop: v.opp, rmbet: v.bet, rms0: v.score[0], rms1: v.score[1], rmrd: v.round, rmmy: mv(v.myMove), rmoc: v.oppChosen ? 1 : 0,
+      rmleft: v.left, rmfin: v.phase === 'done' ? 1 : 0, rmcib: v.target, rmres: v.result ? ['cancel', 'win', 'lose'].indexOf(v.result) : -1,
+      rlrd: l ? l.round : 0, rlmy: l ? mv(l.mine) : -1, rlop: l ? mv(l.theirs) : -1, rlres: l ? ['draw', 'win', 'lose'].indexOf(l.outcome) : -1, rlto: l && l.timeout ? 1 : 0 };
+  }
+  // le plateau en 42 chiffres (colonne par colonne, de bas en haut) : 0 vide, 1 mon pion, 2 le sien
+  dsC4(pl) {
+    const v = this.c4View(pl.id), inv = v.invites.slice(0, 6);
+    const o = { qon: this.onlineNames().filter((n) => n !== pl.name).slice(0, 12).join('|'), qin: inv.length, qii: inv.map((x) => x.id).join('|'),
+      qiw: inv.map((x) => (x.mine ? x.to : x.from)).join('|'), qiv: inv.map((x) => x.val), qim: inv.map((x) => (x.mine ? 1 : 0)) };
+    const g = v.game;
+    if (!g) return { ...o, qgid: '' };
+    const cell = (x) => (x == null ? '0' : x === g.me ? '1' : '2');
+    return { ...o, qgid: g.id, qop: g.names[1 - g.me], qval: g.val, qb: g.board.map((col) => [0, 1, 2, 3, 4, 5].map((r) => cell(col[r])).join('')).join(''),
+      qtour: g.turn === g.me ? 1 : 0, qpot: g.pot, qpaid: g.paid[g.me], qleft: g.left, qfin: g.phase === 'done' ? 1 : 0,
+      qwin: g.winner == null ? -1 : g.winner === -1 ? 0 : g.winner === g.me ? 1 : 2, qline: (g.line || []).flat(), qlast: g.last || [], qwhy: g.why };
   }
   // Les tours d'une console (voir applySync) : un envoi déjà pris (même sid, réponse perdue) n'est pas compté deux fois.
   // Une ligne d'historique par jeu, et les records / parties comme si les tours avaient été joués ici.
@@ -1307,7 +1354,8 @@ export class Casino extends DurableObject {
   }
   // Fin de partie : le gagnant prend les deux mises ; partie abandonnée par les deux = remboursée
   finishMatch(m, w, pl) {
-    m.phase = 'done'; m.winner = w;
+    m.phase = 'done'; m.winner = w; m.end = Date.now();
+    for (const x of m.p) this.rpsDone.set(x.id, m);
     let mine = null;
     for (let k = 0; k < 2; k++) {
       const cur = pl && pl.id === m.p[k].id, P = cur ? pl : this.load(m.p[k].id);
@@ -1453,7 +1501,7 @@ export class Casino extends DurableObject {
       const t = this.sql.exec('SELECT id, name FROM players WHERE name = ?', String(params.to || '')).toArray()[0];
       if (!t) throw new GameError('Joueur introuvable.');
       if (t.id === pl.id) throw new GameError('Tu ne peux pas te défier toi-même.');
-      if (!this.activeNames().includes(t.name)) throw new GameError(`${t.name} n’est pas en ligne.`);
+      if (!this.onlineNames().includes(t.name)) throw new GameError(`${t.name} n’est pas en ligne.`);
       const val = money(Number(params.val));
       if (!(val >= c4.C4_MIN && val <= c4.C4_MAX)) throw new GameError('Un pion vaut entre 0,10 € et 100 €.');
       if (val > pl.p.balance + 1e-9) throw new GameError('Il te faut au moins de quoi poser un pion.');
